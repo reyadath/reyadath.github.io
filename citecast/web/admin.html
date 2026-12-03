@@ -59,8 +59,9 @@
       <div class="toolrow">
         <button class="btn" id="csvPick" title="Assign many episodes at once from a CSV file">Assign from CSV</button>
         <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
-        <span class="hint csvhint">Columns: <b>Episode air date</b> (2026-10-01), <b>Time</b> (19:00-20:00, Pacific), <b>Channel</b> (CNN or Fox News),
-          then <b>Student 1</b>, <b>Student 2</b>, ... (name, first name or username). Only adds assignments; nothing is unassigned.</span>
+        <span class="hint csvhint">Columns: <b>Episode ID</b> (or <b>Episode air date</b>, <b>Time</b> and <b>Channel</b>),
+          then <b>Student 1 email</b>, <b>Student 2 email</b>, ... The part before @ must be the annotator's username (ifarah@wm.edu is ifarah).
+          Only adds assignments; nothing is unassigned.</span>
       </div>
       <div class="csvplan" id="csvPlan" hidden>
         <p id="csvSummary"></p>
@@ -273,19 +274,16 @@ function planCSV(text) {
   const cId = col(x => x === "episode_id" || x === "episode id");
   const cDate = col(x => x.includes("date")), cTime = col(x => x.includes("time")), cCh = col(x => x.includes("channel") || x.includes("network"));
   const cPeople = h.map((x, i) => /^(student|annotator)/.test(x) ? i : -1).filter(i => i >= 0);
-  if (!cPeople.length) return { error: 'No annotator columns. Name them "Student 1", "Student 2", ...' };
-  if (cId < 0 && (cDate < 0 || cTime < 0 || cCh < 0)) return { error: 'The file needs "Episode air date", "Time" and "Channel" columns (or an "episode_id" column).' };
+  if (!cPeople.length) return { error: 'No annotator columns. Name them "Student 1 email", "Student 2 email", ...' };
+  if (cId < 0 && (cDate < 0 || cTime < 0 || cCh < 0)) return { error: 'The file needs an "Episode ID" column, or "Episode air date", "Time" and "Channel" columns.' };
+  const hasWhen = cDate >= 0 && cTime >= 0 && cCh >= 0;
 
   const byKey = new Map(); EPISODES.forEach(e => byKey.set(`${norm(e.channel)}|${e.date}|${e.time}`, e.id));
-  // an annotator by full name or username, or by first name when only one annotator has it
-  const anns = DATA.annotators.filter(a => a.role === "annotator"), firsts = {};
-  anns.forEach(a => (firsts[norm(String(a.name).split(/\s+/)[0])] ||= []).push(a));
-  const person = s => {
-    const k = norm(s), exact = anns.find(a => norm(a.name) === k || norm(a.username) === k);
-    if (exact) return exact;
-    const f = firsts[k] || [];
-    return f.length === 1 ? f[0] : f.length ? { ambiguous: f.map(a => a.name) } : null;
-  };
+  // an annotator by email: the part before @ is their username (ifarah@wm.edu is the account ifarah).
+  // Sign-in emails use another domain (<username>@<emailDomain>), so the domain is not compared.
+  const byUser = new Map(DATA.annotators.filter(a => a.role === "annotator").map(a => [String(a.username).toLowerCase(), a]));
+  const isEmail = s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
+  const person = s => byUser.get(s.split("@")[0].toLowerCase()) || null;
 
   const existing = new Set(DATA.assignments.map(a => a.uid + "|" + a.episode_id));
   const add = [], seen = new Set(), problems = new Map();   // problem text -> line numbers
@@ -293,19 +291,24 @@ function planCSV(text) {
   let have = 0;
   body.forEach((r, i) => {
     const line = i + 2, cell = k => k < 0 ? "" : String(r[k] ?? "").trim();
-    let ep = null, what;
-    if (cell(cId)) { what = cell(cId); ep = EPISODES.has(what) ? what : null; }
-    else {
-      what = `${cell(cCh)} ${cell(cDate)} ${cell(cTime)}`;
-      ep = byKey.get(`${norm(cell(cCh))}|${isoDate(cell(cDate))}|${startTime(cell(cTime))}`) || null;
+    const when = `${cell(cCh)} ${cell(cDate)} ${cell(cTime)}`.trim();
+    const byWhen = hasWhen ? byKey.get(`${norm(cell(cCh))}|${isoDate(cell(cDate))}|${startTime(cell(cTime))}`) || null : null;
+    let ep;
+    if (cell(cId)) {
+      ep = cell(cId);
+      if (!EPISODES.has(ep)) return problem(`No episode with ID "${ep}"`, line);
+      // both given: they must name the same episode, so a typo in either one is caught
+      if (hasWhen && when && byWhen !== ep) return problem(`Episode ID "${ep}" does not match "${when}"`, line);
+    } else {
+      ep = byWhen;
+      if (!ep) return problem(`No episode matches "${when}"`, line);
     }
-    if (!ep) return problem(`No episode matches "${what}"`, line);
     cPeople.forEach(k => {
-      const name = cell(k); if (!name) return;
-      const p = person(name);
-      if (!p) return problem(`No annotator account for "${name}"`, line);
-      if (p.ambiguous) return problem(`"${name}" matches more than one annotator (${p.ambiguous.join(", ")}): use the full name or username`, line);
-      if (!p.active) return problem(`${p.name} is deactivated`, line);
+      const email = cell(k); if (!email) return;
+      if (!isEmail(email)) return problem(`"${email}" is not an email address`, line);
+      const p = person(email);
+      if (!p) return problem(`No annotator account for ${email}`, line);
+      if (!p.active) return problem(`${p.name} (${email}) is deactivated`, line);
       const key = p.uid + "|" + ep;
       if (seen.has(key)) return; seen.add(key);
       if (existing.has(key)) have++; else add.push({ uid: p.uid, ep });
