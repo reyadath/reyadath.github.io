@@ -60,7 +60,7 @@
         <button class="btn" id="csvPick" title="Assign many episodes at once from a CSV file">Assign from CSV</button>
         <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
         <span class="hint csvhint">Columns: <b>Episode ID</b> (or <b>Episode air date</b>, <b>Time</b> and <b>Channel</b>),
-          then <b>Student 1 email</b>, <b>Student 2 email</b>, ... The part before @ must be the annotator's username (ifarah@wm.edu is ifarah).
+          then <b>username_1</b>, <b>username_2</b>, ... holding each annotator's username (for example ifarah).
           Only adds assignments; nothing is unassigned.</span>
       </div>
       <div class="csvplan" id="csvPlan" hidden>
@@ -273,17 +273,14 @@ function planCSV(text) {
   const h = head.map(x => x.trim().toLowerCase()), col = test => h.findIndex(test);
   const cId = col(x => x === "episode_id" || x === "episode id");
   const cDate = col(x => x.includes("date")), cTime = col(x => x.includes("time")), cCh = col(x => x.includes("channel") || x.includes("network"));
-  const cPeople = h.map((x, i) => /^(student|annotator)/.test(x) ? i : -1).filter(i => i >= 0);
-  if (!cPeople.length) return { error: 'No annotator columns. Name them "Student 1 email", "Student 2 email", ...' };
+  const cPeople = h.map((x, i) => /^(username|student|annotator)/.test(x) ? i : -1).filter(i => i >= 0);
+  if (!cPeople.length) return { error: 'No annotator columns. Name them "username_1", "username_2", ...' };
   if (cId < 0 && (cDate < 0 || cTime < 0 || cCh < 0)) return { error: 'The file needs an "Episode ID" column, or "Episode air date", "Time" and "Channel" columns.' };
   const hasWhen = cDate >= 0 && cTime >= 0 && cCh >= 0;
 
   const byKey = new Map(); EPISODES.forEach(e => byKey.set(`${norm(e.channel)}|${e.date}|${e.time}`, e.id));
-  // an annotator by email: the part before @ is their username (ifarah@wm.edu is the account ifarah).
-  // Sign-in emails use another domain (<username>@<emailDomain>), so the domain is not compared.
+  // an annotator by exact username (case ignored)
   const byUser = new Map(DATA.annotators.filter(a => a.role === "annotator").map(a => [String(a.username).toLowerCase(), a]));
-  const isEmail = s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
-  const person = s => byUser.get(s.split("@")[0].toLowerCase()) || null;
 
   const existing = new Set(DATA.assignments.map(a => a.uid + "|" + a.episode_id));
   const add = [], seen = new Set(), problems = new Map();   // problem text -> line numbers
@@ -304,11 +301,11 @@ function planCSV(text) {
       if (!ep) return problem(`No episode matches "${when}"`, line);
     }
     cPeople.forEach(k => {
-      const email = cell(k); if (!email) return;
-      if (!isEmail(email)) return problem(`"${email}" is not an email address`, line);
-      const p = person(email);
-      if (!p) return problem(`No annotator account for ${email}`, line);
-      if (!p.active) return problem(`${p.name} (${email}) is deactivated`, line);
+      const u = cell(k); if (!u) return;
+      if (u.includes("@")) return problem(`"${u}" is an email: use the username`, line);
+      const p = byUser.get(u.toLowerCase());
+      if (!p) return problem(`No annotator account with username "${u}"`, line);
+      if (!p.active) return problem(`${p.name} (${u}) is deactivated`, line);
       const key = p.uid + "|" + ep;
       if (seen.has(key)) return; seen.add(key);
       if (existing.has(key)) have++; else add.push({ uid: p.uid, ep });
