@@ -56,6 +56,22 @@
     <!-- who annotates which episode -->
     <section id="tab-assign" class="tab" hidden>
       <p class="lead">Tick a box to assign an episode to an annotator. Unticking keeps anything they uploaded; it comes back if you assign the episode again.</p>
+      <div class="toolrow">
+        <button class="btn" id="csvPick" title="Assign many episodes at once from a CSV file">Assign from CSV</button>
+        <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
+        <span class="hint csvhint">Columns: <b>Episode air date</b> (2026-10-01), <b>Time</b> (19:00-20:00, Pacific), <b>Channel</b> (CNN or Fox News),
+          then <b>Student 1</b>, <b>Student 2</b>, ... (name, first name or username). Only adds assignments; nothing is unassigned.</span>
+      </div>
+      <div class="csvplan" id="csvPlan" hidden>
+        <p id="csvSummary"></p>
+        <ul class="warn" id="csvProblems"></ul>
+        <div class="tablewrap" id="csvTableWrap"><table id="csvTable"></table></div>
+        <div class="toolrow csvacts">
+          <button class="btn primary" id="csvApply">Assign</button>
+          <button class="btn ghost" id="csvCancel">Cancel</button>
+          <span class="hint" id="csvProgress"></span>
+        </div>
+      </div>
       <div class="tablewrap tall"><table class="matrix" id="matrix"></table></div>
       <div class="legend">
         <span><i></i>Assigned, nothing uploaded</span>
@@ -215,6 +231,142 @@ function renderMatrix() {
     renderProgress(); renderMatrix(); renderAccounts();
   });
 }
+
+// ---- assign from CSV ----
+// One row per episode: "Episode air date", "Time", "Channel" (or an "episode_id" column), then any number of
+// "Student N" / "Annotator N" columns naming who annotates it. Only adds assignments, never removes any.
+function parseCSV(text) {
+  const out = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c !== '"') f += c; else if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); out.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); out.push(row); }
+  return out.filter(r => r.some(x => x.trim()));
+}
+const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// 2026-10-01, or 10/1/2026 as a spreadsheet may save it
+function isoDate(s) {
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : "";
+}
+// start of "19:00-20:00" (or "7:00 PM - 8:00 PM") as 24-hour "19:00"
+function startTime(s) {
+  const m = s.match(/(\d{1,2}):(\d{2})\s*(am|pm)?/i);
+  if (!m) return "";
+  let h = +m[1]; const ap = (m[3] || "").toLowerCase();
+  if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0;
+  return `${String(h).padStart(2, "0")}:${m[2]}`;
+}
+
+let csvPlan = null;   // { add: [{uid, ep}], have } from the file being previewed
+function planCSV(text) {
+  const [head, ...body] = parseCSV(text.replace(/^﻿/, ""));
+  if (!head) return { error: "The file is empty." };
+  const h = head.map(x => x.trim().toLowerCase()), col = test => h.findIndex(test);
+  const cId = col(x => x === "episode_id" || x === "episode id");
+  const cDate = col(x => x.includes("date")), cTime = col(x => x.includes("time")), cCh = col(x => x.includes("channel") || x.includes("network"));
+  const cPeople = h.map((x, i) => /^(student|annotator)/.test(x) ? i : -1).filter(i => i >= 0);
+  if (!cPeople.length) return { error: 'No annotator columns. Name them "Student 1", "Student 2", ...' };
+  if (cId < 0 && (cDate < 0 || cTime < 0 || cCh < 0)) return { error: 'The file needs "Episode air date", "Time" and "Channel" columns (or an "episode_id" column).' };
+
+  const byKey = new Map(); EPISODES.forEach(e => byKey.set(`${norm(e.channel)}|${e.date}|${e.time}`, e.id));
+  // an annotator by full name or username, or by first name when only one annotator has it
+  const anns = DATA.annotators.filter(a => a.role === "annotator"), firsts = {};
+  anns.forEach(a => (firsts[norm(String(a.name).split(/\s+/)[0])] ||= []).push(a));
+  const person = s => {
+    const k = norm(s), exact = anns.find(a => norm(a.name) === k || norm(a.username) === k);
+    if (exact) return exact;
+    const f = firsts[k] || [];
+    return f.length === 1 ? f[0] : f.length ? { ambiguous: f.map(a => a.name) } : null;
+  };
+
+  const existing = new Set(DATA.assignments.map(a => a.uid + "|" + a.episode_id));
+  const add = [], seen = new Set(), problems = new Map();   // problem text -> line numbers
+  const problem = (text, line) => { if (!problems.has(text)) problems.set(text, []); problems.get(text).push(line); };
+  let have = 0;
+  body.forEach((r, i) => {
+    const line = i + 2, cell = k => k < 0 ? "" : String(r[k] ?? "").trim();
+    let ep = null, what;
+    if (cell(cId)) { what = cell(cId); ep = EPISODES.has(what) ? what : null; }
+    else {
+      what = `${cell(cCh)} ${cell(cDate)} ${cell(cTime)}`;
+      ep = byKey.get(`${norm(cell(cCh))}|${isoDate(cell(cDate))}|${startTime(cell(cTime))}`) || null;
+    }
+    if (!ep) return problem(`No episode matches "${what}"`, line);
+    cPeople.forEach(k => {
+      const name = cell(k); if (!name) return;
+      const p = person(name);
+      if (!p) return problem(`No annotator account for "${name}"`, line);
+      if (p.ambiguous) return problem(`"${name}" matches more than one annotator (${p.ambiguous.join(", ")}): use the full name or username`, line);
+      if (!p.active) return problem(`${p.name} is deactivated`, line);
+      const key = p.uid + "|" + ep;
+      if (seen.has(key)) return; seen.add(key);
+      if (existing.has(key)) have++; else add.push({ uid: p.uid, ep });
+    });
+  });
+  return { add, have, problems, rows: body.length };
+}
+
+function renderCSVPlan() {
+  const p = csvPlan;
+  $("csvPlan").hidden = false;
+  $("csvProgress").textContent = "";
+  if (p.error) {
+    $("csvSummary").textContent = p.error;
+    $("csvProblems").innerHTML = ""; $("csvTableWrap").hidden = true; $("csvApply").hidden = true;
+    return;
+  }
+  const np = [...p.problems.values()].reduce((s, l) => s + l.length, 0);
+  $("csvSummary").textContent = `${p.rows} rows read: ${p.add.length} new assignment${p.add.length === 1 ? "" : "s"}, ` +
+    `${p.have} already assigned (left as they are)${np ? `, ${np} skipped (see below)` : ""}.`;
+  const lines = l => l.length > 8 ? `lines ${l.slice(0, 8).join(", ")} and ${l.length - 8} more` : `line${l.length > 1 ? "s" : ""} ${l.join(", ")}`;
+  $("csvProblems").innerHTML = [...p.problems].map(([t, l]) => `<li>${esc(t)}: ${lines(l)}</li>`).join("");
+  $("csvTableWrap").hidden = !p.add.length;
+  $("csvTable").innerHTML = `<thead><tr><th>Episode</th><th>Annotator</th></tr></thead><tbody>` +
+    p.add.slice().sort((a, b) => episodeOrder(a.ep) - episodeOrder(b.ep) || userById(a.uid).name.localeCompare(userById(b.uid).name))
+      .map(a => `<tr><td>${esc(epLabel(a.ep))}</td><td>${esc(userById(a.uid).name)}</td></tr>`).join("") + "</tbody>";
+  $("csvApply").hidden = !p.add.length; $("csvApply").disabled = false;
+  $("csvApply").textContent = `Assign ${p.add.length}`;
+}
+
+$("csvPick").onclick = () => { $("csvFile").value = ""; $("csvFile").click(); };
+$("csvFile").onchange = async () => {
+  const f = $("csvFile").files[0]; if (!f) return;
+  try { csvPlan = planCSV(await f.text()); } catch (e) { csvPlan = { error: "Could not read the file: " + e.message }; }
+  renderCSVPlan();
+};
+$("csvCancel").onclick = () => { csvPlan = null; $("csvPlan").hidden = true; };
+$("csvApply").onclick = async () => {
+  const todo = csvPlan?.add || []; if (!todo.length) return;
+  if (!confirm(`Assign ${todo.length} episode${todo.length === 1 ? "" : "s"}? Annotators see them the next time they open My episodes.`)) return;
+  ["csvApply", "csvCancel", "csvPick"].forEach(k => $(k).disabled = true);
+  let done = 0, failed = [];
+  // a few at a time: each assignment is one write and one read
+  const queue = todo.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const a = queue.shift();
+      try { await Store.adminAssign(a.uid, a.ep); }
+      catch (e) { failed.push(`${userById(a.uid).name}, ${epLabel(a.ep)}: ${e.message}`); }
+      $("csvProgress").textContent = `Assigning ${++done} of ${todo.length}...`;
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+  ["csvCancel", "csvPick"].forEach(k => $(k).disabled = false);
+  await reload();
+  if (failed.length) {
+    $("csvSummary").textContent = `${todo.length - failed.length} assigned, ${failed.length} failed:`;
+    $("csvProblems").innerHTML = failed.map(t => `<li>${esc(t)}</li>`).join("");
+    $("csvTableWrap").hidden = true; $("csvApply").hidden = true; $("csvProgress").textContent = "";
+  } else { csvPlan = null; $("csvPlan").hidden = true; msg(`Assigned ${todo.length} episode${todo.length === 1 ? "" : "s"}.`, true); }
+};
 
 // ---- accounts ----
 function renderAccounts() {
