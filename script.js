@@ -19,17 +19,32 @@ if (menu && nav) {
   });
 }
 
-// Smooth scroll for anchor links
-document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
-  anchor.addEventListener("click", (event) => {
-    const href = anchor.getAttribute("href");
-    if (!href) return;
-    const section = document.querySelector(href);
-    if (!section) return;
-    event.preventDefault();
-    section.scrollIntoView({ behavior: "smooth", block: "start" });
+// "More" dropdown in the top bar
+const more = document.getElementById("nav-more");
+const moreBtn = document.getElementById("nav-more-btn");
+
+if (more && moreBtn) {
+  const setMoreOpen = (open) => {
+    more.classList.toggle("open", open);
+    moreBtn.setAttribute("aria-expanded", String(open));
+  };
+
+  moreBtn.addEventListener("click", () => {
+    setMoreOpen(!more.classList.contains("open"));
   });
-});
+
+  more.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLAnchorElement) setMoreOpen(false);
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!more.contains(event.target)) setMoreOpen(false);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setMoreOpen(false);
+  });
+}
 
 // Lightbox logic
 const lightbox = document.getElementById('lightbox');

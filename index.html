@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Riadath | Portfolio</title>
   <link rel="preload" as="font" type="font/woff2" href="assets/fonts/lato-400.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.2">
+  <link rel="stylesheet" href="style.css?v=3.3">
   <link rel="preload" as="image" href="assets/images/akib_mountain.webp">
 </head>
 
@@ -24,12 +24,17 @@
   <header class="topbar">
     <div class="logo">Reyadath</div>
     <nav class="nav" id="nav">
-      <a href="#home">Home</a>
       <a href="#research-interests">Publications</a>
       <a href="#research-experience">Research Experience</a>
-      <a href="#experience">Industry Experience</a>
-      <a href="#embedded">Embedded</a>
-      <a href="#education">Education</a>
+      <div class="nav-more" id="nav-more">
+        <button class="nav-more-btn" id="nav-more-btn" aria-expanded="false" aria-controls="nav-more-menu">More &#9662;</button>
+        <div class="nav-more-menu" id="nav-more-menu">
+          <a href="#home">Home</a>
+          <a href="#experience">Industry Experience</a>
+          <a href="#embedded">Embedded</a>
+          <a href="#education">Education</a>
+        </div>
+      </div>
     </nav>
     <button class="menu" id="menu" aria-label="Toggle navigation">
       <span></span>

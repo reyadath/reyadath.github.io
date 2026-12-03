@@ -52,7 +52,6 @@ body {
 a {
   color: var(--accent);
   text-decoration: underline;
-  transition: color 0.2s ease;
 }
 
 a:hover {
@@ -80,6 +79,7 @@ a:hover {
 
 .nav {
   display: flex;
+  align-items: center;
   gap: 28px;
 }
 
@@ -92,22 +92,53 @@ a:hover {
   padding-bottom: 2px;
 }
 
-.nav a::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 0;
-  height: 1px;
-  background: var(--ink);
-  transition: width 0.25s ease;
-}
-
-.nav a:hover::after {
-  width: 100%;
-}
-
 .nav a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* "More" dropdown in the top bar */
+.nav-more {
+  position: relative;
+}
+
+.nav-more-btn {
+  font-family: 'Lato', sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--ink);
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.nav-more.open .nav-more-btn {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.nav-more-menu {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  flex-direction: column;
+  min-width: 180px;
+  background: var(--bg);
+  border: 1px solid var(--ink);
+}
+
+.nav-more.open .nav-more-menu {
+  display: flex;
+}
+
+.nav-more-menu a {
+  padding: 8px 12px;
+}
+
+.nav-more-menu a:hover {
+  background: var(--ink);
+  color: var(--bg);
   text-decoration: none;
 }
 
@@ -262,7 +293,6 @@ li {
 
 /* ── Social Links ── */
 .profile-text p a {
-  transition: color 0.2s ease;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -379,14 +409,12 @@ li {
     top: 50px;
     right: 16px;
     background: var(--bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--ink);
     padding: 10px;
     flex-direction: column;
     gap: 15px;
     display: none;
     min-width: 150px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    border-radius: 6px;
   }
 
   .nav a {
@@ -396,6 +424,19 @@ li {
 
   .nav.open {
     display: flex;
+  }
+
+  /* On phones the hamburger panel lists every link, so the dropdown flattens */
+  .nav-more {
+    display: contents;
+  }
+
+  .nav-more-btn {
+    display: none;
+  }
+
+  .nav-more-menu {
+    display: contents;
   }
 
   .menu {
@@ -447,17 +488,6 @@ li {
   }
 }
 
-/* Respect reduced-motion preference */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
 /* ── Publications Image Interaction ── */
 .pub-image-container {
   position: relative;
@@ -467,27 +497,20 @@ li {
 
 .pub-image {
   display: block;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
   cursor: zoom-in;
-}
-
-.pub-image:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 10px 20px rgba(0,0,0,0.1);
 }
 
 .pub-image-hint {
   position: absolute;
   bottom: 10px;
   left: 50%;
-  transform: translateX(-50%) translateY(0);
+  transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.75);
   color: #fff;
   padding: 6px 14px;
   border-radius: 20px;
   font-size: 13px;
   opacity: 0;
-  transition: opacity 0.3s ease, transform 0.3s ease;
   pointer-events: none;
   white-space: nowrap;
   font-family: 'Lato', sans-serif;
@@ -496,7 +519,6 @@ li {
 
 .pub-image:hover + .pub-image-hint {
   opacity: 1;
-  transform: translateX(-50%) translateY(-5px);
 }
 
 /* ── Lightbox ── */
@@ -522,13 +544,7 @@ li {
   max-width: 90%;
   max-height: 80vh;
   border-radius: 8px;
-  animation: zoomIn 0.3s ease;
   object-fit: contain;
-}
-
-@keyframes zoomIn {
-  from {transform: scale(0.9); opacity: 0;}
-  to {transform: scale(1); opacity: 1;}
 }
 
 .lightbox-close {
@@ -539,7 +555,6 @@ li {
   font-size: 40px;
   font-weight: bold;
   cursor: pointer;
-  transition: color 0.2s;
   z-index: 1001;
 }
 
@@ -559,5 +574,4 @@ li {
   color: #eee;
   font-family: 'Lato', sans-serif;
   font-size: 1.1em;
-  animation: zoomIn 0.3s ease;
 }
