@@ -56,7 +56,7 @@ if (lightbox) {
   document.querySelectorAll('.pub-image').forEach(img => {
     img.addEventListener('click', function() {
       lightbox.style.display = "flex";
-      lightboxImg.src = this.src;
+      lightboxImg.src = this.dataset.full || this.src;
       lightboxCaption.innerHTML = this.alt;
     });
   });
