@@ -205,7 +205,18 @@
       }
     },
 
+    // Per-minute watch data for one episode (index.html "watch tracking"), replacing the previous copy.
+    // Firestore has no nested lists, so played ranges are stored flat [s1, e1, s2, e2, ...] and speeds as a list.
+    saveWatch: guard(async (episodeId, minutes) => {
+      const { fsM, db } = await fb(), p = await me(), id = aid(p.uid, episodeId), out = {};
+      Object.entries(minutes || {}).forEach(([k, w]) => { out[k] = {
+        played: (w.played || []).flat().map(Number), dur: +w.dur || 0, time_s: +w.time_s || 0, embed_s: +w.embed_s || 0,
+        rates: Object.entries(w.rates || {}).map(([r, sec]) => ({ rate: +r, s: +sec })), max_rate: +w.max_rate || 0, visits: +w.visits || 0 }; });
+      await fsM.setDoc(fsM.doc(db, "watch_logs", id), { uid: p.uid, episode_id: episodeId, updated_at: now(), minutes: out });
+    }),
+
     // ---- admin ----
+    adminWatchLogs: guard(async () => { const { fsM, db } = await fb(); return all(fsM.collection(db, "watch_logs")); }),
     adminOverview: guard(async () => {
       const { fsM, db } = await fb();
       const [ps, as, ss] = await Promise.all([

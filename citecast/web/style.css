@@ -268,6 +268,15 @@
   .matrix input { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; }
   .matrix td.s-draft { background:var(--accent-soft); } .matrix td.s-final { background:rgba(46,122,76,.12); }
   .legend { display:flex; gap:16px; font-size:13px; color:var(--muted); margin-top:10px; }
+  /* analytics: one bar per minute, colored by how much of the clip was played */
+  .adetail { margin-top:22px; }
+  .adetail h3 { margin:0 0 10px; font-size:15px; font-weight:600; }
+  .mbars { display:flex; gap:2px; height:34px; align-items:stretch; }
+  .mbars i { flex:1; min-width:3px; }
+  .w-full { background:#2e7a4c; } .w-part { background:#d39b2a; } .w-embed { background:#8a94a6; } .w-none { background:var(--line); }
+  .adetail .legend i.w-none { border:1px solid var(--line2); }
+  .adetail .tablewrap { margin-top:12px; max-height:420px; }
+  .ahint { margin:14px 0 0; }
   /* assign from CSV: preview before writing */
   .csvhint { margin:0; flex:1; min-width:260px; }
   .csvplan { margin:0 0 16px; padding:12px 14px; border:1px solid var(--line2); background:var(--sunken); }

@@ -32,6 +32,7 @@
       <button data-tab="progress">Progress</button>
       <button data-tab="assign">Assignments</button>
       <button data-tab="accounts">Accounts</button>
+      <button data-tab="analytics">Analytics</button>
     </nav>
 
     <!-- progress and export -->
@@ -51,6 +52,31 @@
       </div>
       <p class="lead" id="progSummary"></p>
       <div class="tablewrap tall"><table id="progTable"></table></div>
+    </section>
+
+    <!-- how each annotator watched each minute -->
+    <section id="tab-analytics" class="tab" hidden>
+      <div class="toolrow">
+        <label class="fld">Annotator <select id="aAnn"></select></label>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="aRefresh" title="Load the latest watch data">Refresh</button>
+        <button class="btn" id="aExport" title="One row per annotator, episode and minute">Export CSV (everyone)</button>
+      </div>
+      <p class="lead" id="aSummary"></p>
+      <div class="tablewrap tall"><table id="aTable"></table></div>
+      <div class="adetail" id="aDetail" hidden>
+        <h3 id="aDetailTitle"></h3>
+        <div class="mbars" id="aBars"></div>
+        <div class="legend">
+          <span><i class="w-full"></i>Watched (95% or more)</span>
+          <span><i class="w-part"></i>Partly watched</span>
+          <span><i class="w-embed"></i>Archive embed (not measurable)</span>
+          <span><i class="w-none"></i>Not watched</span>
+        </div>
+        <div class="tablewrap"><table id="aMinTable"></table></div>
+      </div>
+      <p class="hint ahint">Recorded in Direct video mode and sent with each Upload draft or Submit final. Played = seconds of the minute's clip that were played (replays count once).
+        Time on minute = time the minute was open with the page visible.</p>
     </section>
 
     <!-- who annotates which episode -->
@@ -135,6 +161,7 @@ function tab(name) {
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach(s => s.hidden = s.id !== "tab-" + name);
   pref("tab", name);
+  if (name === "analytics" && !WATCH) loadWatch();   // read the watch logs only when someone looks
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => tab(b.dataset.tab));
 
@@ -145,7 +172,7 @@ async function reload() {
     const need = [...new Set(DATA.assignments.map(a => a.episode_id))].filter(id => EPISODES.has(id) && !(id in COUNTS));
     if (need.length) Object.assign(COUNTS, await Store.clipCounts(need));
   } catch (e) { return msg(e.message); }
-  renderProgress(); renderMatrix(); renderAccounts();
+  renderProgress(); renderMatrix(); renderAccounts(); renderAnalytics();
 }
 $("refresh").onclick = async () => { $("refresh").disabled = true; await reload(); $("refresh").disabled = false; msg("Up to date.", true); };
 
@@ -367,6 +394,89 @@ $("csvApply").onclick = async () => {
     $("csvTableWrap").hidden = true; $("csvApply").hidden = true; $("csvProgress").textContent = "";
   } else { csvPlan = null; $("csvPlan").hidden = true; msg(`Assigned ${todo.length} episode${todo.length === 1 ? "" : "s"}.`, true); }
 };
+
+// ---- analytics: how each annotator watched each minute ----
+let WATCH = null;   // Map "<uid>__<episode_id>" -> watch log, loaded when the tab is first opened
+async function loadWatch() {
+  try { WATCH = new Map((await Store.adminWatchLogs()).map(w => [w.uid + "__" + w.episode_id, w])); }
+  catch (e) { WATCH = new Map(); msg(e.message); }
+  renderAnalytics();
+}
+const playedSec = p => { let t = 0; for (let i = 0; i + 1 < (p || []).length; i += 2) t += Math.max(0, p[i + 1] - p[i]); return t; };
+// one minute's numbers; dur falls back to 60 s when the video length was never read
+function minuteStats(rec) {
+  if (!rec) return { kind: "none", played: 0, dur: 60, pct: 0, time: 0, embed: 0, rate: 0, visits: 0, rates: [] };
+  const dur = +rec.dur || 60, played = Math.min(playedSec(rec.played), dur), pct = played / dur;
+  const kind = pct >= 0.95 ? "full" : pct > 0 ? "part" : (+rec.embed_s > 0 ? "embed" : "none");
+  return { kind, played, dur, pct, time: +rec.time_s || 0, embed: +rec.embed_s || 0, rate: +rec.max_rate || 0,
+           visits: +rec.visits || 0, rates: (rec.rates || []).filter(r => r.s >= 1) };
+}
+const fmtDur = s => s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`;
+const speedText = rates => rates.length ? rates.slice().sort((a, b) => a.rate - b.rate).map(r => `${r.rate}x ${Math.round(r.s)}s`).join(", ") : "";
+function episodeStats(uid, id) {
+  const w = WATCH.get(uid + "__" + id), n = minuteCount(id) || Object.keys(w?.minutes || {}).length;
+  const mins = Array.from({ length: n }, (_, i) => minuteStats(w?.minutes?.[pad(i)]));
+  const c = k => mins.filter(m => m.kind === k).length, timed = mins.filter(m => m.time > 0);
+  return { w, n, mins, full: c("full"), part: c("part"), embed: c("embed"), none: c("none"),
+           avg: timed.length ? timed.reduce((s, m) => s + m.time, 0) / timed.length : 0,
+           rate: Math.max(0, ...mins.map(m => m.rate)) };
+}
+
+function renderAnalytics() {
+  const keep = $("aAnn").value, anns = annotatorsOnly();
+  $("aAnn").innerHTML = anns.map(a => `<option value="${a.uid}">${esc(a.name)} (${esc(a.username)})</option>`).join("");
+  $("aAnn").value = anns.some(a => a.uid === keep) ? keep : (anns[0]?.uid || "");
+  const uid = $("aAnn").value;
+  if (!WATCH) { $("aSummary").textContent = "Loading watch data..."; $("aTable").innerHTML = ""; return; }
+  const list = DATA.assignments.filter(a => a.uid === uid).sort((a, b) => episodeOrder(a.episode_id) - episodeOrder(b.episode_id));
+  const stats = list.map(a => ({ a, s: episodeStats(uid, a.episode_id) }));
+  const tot = k => stats.reduce((t, x) => t + x.s[k], 0);
+  $("aSummary").textContent = list.length
+    ? `${list.length} assigned episodes, ${tot("n")} minutes: ${tot("full")} watched, ${tot("part")} partly watched, ${tot("embed")} in Archive embed, ${tot("none")} not watched.`
+    : "No episodes are assigned to this annotator.";
+  const head = `<thead><tr><th>Episode</th><th>Status</th><th>Watched</th><th>Partly</th><th>Embed</th><th>Not watched</th><th>Avg time on minute</th><th>Fastest speed</th><th>Watch data sent</th><th></th></tr></thead>`;
+  $("aTable").innerHTML = head + "<tbody>" + stats.map(({ a, s }) => `<tr>
+      <td>${esc(epLabel(a.episode_id))}</td><td><span class="st ${(STATUS[a.status] || STATUS.assigned)[1]}">${(STATUS[a.status] || STATUS.assigned)[0]}</span></td>
+      <td class="num"><span class="meter"><i style="width:${s.n ? s.full / s.n * 100 : 0}%"></i></span>${s.full}/${s.n}</td>
+      <td class="num">${s.part || ""}</td><td class="num">${s.embed || ""}</td><td class="num">${s.none}</td>
+      <td class="num">${s.avg ? fmtDur(s.avg) : ""}</td><td class="num">${s.rate ? s.rate + "x" : ""}</td>
+      <td class="num">${s.w ? fmtTime(s.w.updated_at) : "never"}</td>
+      <td>${s.w ? `<button class="linkbtn" data-watch="${a.episode_id}">Minutes</button>` : ""}</td></tr>`).join("") + "</tbody>";
+  $("aTable").querySelectorAll("[data-watch]").forEach(b => b.onclick = () => renderWatchDetail(uid, b.dataset.watch));
+  if (!$("aDetail").hidden && $("aDetail").dataset.key?.startsWith(uid + "__")) renderWatchDetail(uid, $("aDetail").dataset.key.slice(uid.length + 2));
+  else $("aDetail").hidden = true;
+}
+
+function renderWatchDetail(uid, id) {
+  const s = episodeStats(uid, id);
+  $("aDetail").hidden = false; $("aDetail").dataset.key = uid + "__" + id;
+  $("aDetailTitle").textContent = `${userById(uid)?.name || uid} · ${epLabel(id)}`;
+  $("aBars").innerHTML = s.mins.map((m, i) =>
+    `<i class="w-${m.kind}" title="Minute ${pad(i)}: played ${Math.round(m.played)} of ${Math.round(m.dur)}s${m.time ? `, ${fmtDur(m.time)} on minute` : ""}${m.rate ? `, up to ${m.rate}x` : ""}${m.embed ? `, ${fmtDur(m.embed)} in Archive embed` : ""}"></i>`).join("");
+  $("aMinTable").innerHTML = `<thead><tr><th>Minute</th><th>Played</th><th>Time on minute</th><th>Speeds</th><th>Archive embed</th><th>Visits</th></tr></thead><tbody>` +
+    s.mins.map((m, i) => `<tr class="w-row-${m.kind}"><td class="num">${pad(i)}</td>
+      <td class="num"><span class="meter"><i style="width:${m.pct * 100}%"></i></span>${Math.round(m.played)}/${Math.round(m.dur)}s</td>
+      <td class="num">${m.time ? fmtDur(m.time) : ""}</td><td>${esc(speedText(m.rates))}</td>
+      <td class="num">${m.embed ? fmtDur(m.embed) : ""}</td><td class="num">${m.visits || ""}</td></tr>`).join("") + "</tbody>";
+  $("aDetail").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("aAnn").onchange = () => { $("aDetail").hidden = true; renderAnalytics(); };
+$("aRefresh").onclick = async () => { $("aRefresh").disabled = true; await loadWatch(); $("aRefresh").disabled = false; msg("Up to date.", true); };
+$("aExport").onclick = () => {
+  if (!WATCH) return msg("The watch data is still loading.");
+  const cols = ["annotator","username","episode_id","minute","played_s","clip_s","played_pct","time_on_minute_s","speeds","max_speed","archive_embed_s","visits","watch_data_sent"];
+  const q = v => /[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const lines = [cols.join(",")];
+  DATA.assignments.slice().sort((a, b) => (userById(a.uid)?.name || "").localeCompare(userById(b.uid)?.name || "") || episodeOrder(a.episode_id) - episodeOrder(b.episode_id))
+    .forEach(a => {
+      const u = userById(a.uid), s = episodeStats(a.uid, a.episode_id);
+      s.mins.forEach((m, i) => lines.push([u?.name || a.uid, u?.username || "", a.episode_id, pad(i), r1(m.played), r1(m.dur), Math.round(m.pct * 100),
+        r1(m.time), speedText(m.rates), m.rate || "", r1(m.embed), m.visits, s.w?.updated_at || ""].map(q).join(",")));
+    });
+  downloadText(`citecast_watch_${stamp()}.csv`, lines.join("\n"));
+};
+const r1 = x => Math.round(x * 10) / 10;
 
 // ---- accounts ----
 function renderAccounts() {

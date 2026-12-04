@@ -319,6 +319,67 @@ function remember() {
   try { history.replaceState(null, "", `#${shown.ep}/${shown.min}`); } catch (e) {}
 }
 
+// ---- watch tracking ----
+// Per minute: which seconds of the clip were played (Direct video), seconds played at each speed, and the
+// time the minute was open with the page visible. Kept in this browser per episode and sent with each upload
+// (Store.saveWatch). In Archive embed mode the page cannot read the player, so only the open time is kept (embed_s).
+const watchKey = () => `citecast_watch_v1_${USER.uid}`;
+function watchAll() { try { return JSON.parse(localStorage.getItem(watchKey()) || "{}"); } catch (e) { return {}; } }
+function watchSave(all) { try { localStorage.setItem(watchKey(), JSON.stringify(all)); } catch (e) {} }
+const r1 = x => Math.round(x * 10) / 10;
+// [start, end] ranges in seconds, merged and rounded to 0.1 s
+function mergeRanges(list) {
+  const out = [];
+  list.map(([a, b]) => [r1(a), r1(b)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
+    .forEach(([a, b]) => { const l = out[out.length - 1]; if (l && a <= l[1] + 0.3) l[1] = Math.max(l[1], b); else out.push([a, b]); });
+  return out;
+}
+const watchEntry = (all, e, m) => ((all[e] ||= {})[pad(m)] ||= { played: [], dur: 0, time_s: 0, embed_s: 0, rates: {}, max_rate: 0, visits: 0 });
+let watchSess = null;               // the minute on screen: { ep, min, t0 (visible since, ms; null while hidden), embed }
+let rateT = null, pendRates = {};   // seconds of video played per speed since the last flush
+
+// adds the open minute's visible time, played ranges and speeds to the stored record
+function flushWatch() {
+  if (!watchSess || !USER) return;
+  const all = watchAll(), w = watchEntry(all, watchSess.ep, watchSess.min), now = Date.now();
+  if (watchSess.t0 !== null) {
+    const s = (now - watchSess.t0) / 1000;
+    if (watchSess.embed) w.embed_s = r1(w.embed_s + s); else w.time_s = r1(w.time_s + s);
+    watchSess.t0 = document.hidden ? null : now;
+  }
+  const v = video();
+  if (v && !watchSess.embed) {
+    const add = []; for (let i = 0; i < v.played.length; i++) add.push([v.played.start(i), v.played.end(i)]);
+    w.played = mergeRanges(w.played.concat(add));
+    if (Number.isFinite(v.duration) && v.duration > 0) w.dur = r1(v.duration);
+  }
+  Object.entries(pendRates).forEach(([k, s]) => { w.rates[k] = r1((w.rates[k] || 0) + s); });
+  pendRates = {};
+  w.max_rate = Math.max(0, ...Object.entries(w.rates).filter(([, s]) => s >= 1).map(([k]) => +k));
+  watchSave(all);
+}
+// called whenever the player loads: closes the previous minute and opens this one
+function startWatch(e, m, embed) {
+  const same = watchSess && watchSess.ep === e && watchSess.min === m;
+  flushWatch();
+  watchSess = { ep: e, min: m, t0: document.hidden ? null : Date.now(), embed };
+  rateT = null;
+  if (!same) { const all = watchAll(); watchEntry(all, e, m).visits++; watchSave(all); }
+}
+function stopWatch() { flushWatch(); watchSess = null; rateT = null; }
+// media seconds played at the current speed (seeks and jumps are not counted)
+function trackRate(v) {
+  if (v.paused || v.seeking) { rateT = null; return; }
+  const t = v.currentTime;
+  if (rateT !== null) { const d = t - rateT; if (d > 0 && d < 2) { const k = String(v.playbackRate); pendRates[k] = (pendRates[k] || 0) + d; } }
+  rateT = t;
+}
+document.addEventListener("visibilitychange", () => {
+  if (!watchSess) return;
+  if (document.hidden) { flushWatch(); watchSess.t0 = null; } else watchSess.t0 = Date.now();
+});
+window.addEventListener("pagehide", flushWatch);
+
 // ---- player ----
 const busy = on => $("spin").classList.toggle("show", on);
 
@@ -326,6 +387,7 @@ const busy = on => $("spin").classList.toggle("show", on);
 // recording and the seconds inside it (an episode can start partway into a longer recording).
 function loadPlayer() {
   const c = clip(), stage = $("stage");
+  startWatch(ep(), minute(), $("playerMode").value === "embed");   // before the old video is removed
   stage.querySelectorAll("video,iframe").forEach(n => n.remove());
   if (!c || !c.archive_id) { $("modeNote").textContent = "This minute has no video link."; $("epInfo").textContent = ""; tick(); return; }
   const id = c.archive_id, s = c.a_start, e = c.a_end, info = EPISODES.get(ep());
@@ -356,6 +418,11 @@ function loadPlayer() {
     v.addEventListener("timeupdate", tick);
     v.addEventListener("seeked", tick);
     v.addEventListener("pause", tick);
+    v.addEventListener("timeupdate", () => trackRate(v));
+    v.addEventListener("play", () => { rateT = v.currentTime; });
+    v.addEventListener("seeking", () => { rateT = null; });
+    v.addEventListener("pause", () => { trackRate(v); rateT = null; flushWatch(); });
+    v.addEventListener("ended", flushWatch);
     ["waiting","loadstart"].forEach(k => v.addEventListener(k, () => busy(true)));
     ["canplay","playing","seeked"].forEach(k => v.addEventListener(k, () => busy(false)));
     v.addEventListener("error", () => { busy(false); $("modeNote").textContent = "Video failed to load. Check the internet connection, or try the Archive embed."; });
@@ -1021,6 +1088,7 @@ function renderHome() {
 async function showHome(refresh = true) {
   if (shown.ep !== null && isDirty() && !confirm("You have a row that is not saved. Discard it?")) return;
   const v = video(); if (v) v.pause();
+  stopWatch();
   setDrawing(false);
   shown = { ep: null, min: null };
   try { history.replaceState(null, "", location.pathname); } catch (e) {}
@@ -1118,6 +1186,9 @@ async function upload(final) {
     const saved = await Store.saveSubmission(id, mine, final);
     ASSIGN = ASSIGN.map(a => a.episode_id === id ? { ...a, ...saved, assigned_at: a.assigned_at } : a);   // no reload needed
     markSynced(id, saved.uploaded_at);
+    // watch data goes up with every upload; a failure here never blocks the upload itself
+    flushWatch();
+    try { await Store.saveWatch(id, watchAll()[id] || {}); } catch (e) { console.warn("watch data not saved:", e.message); }
     if (final) { resetForm(); renderCC(); drawOverlay(); }
     msg(final ? "Submitted. Thank you." : "Draft uploaded.", true);
   } catch (e) { msg(e.message); try { await refreshAssignments(); } catch (e2) {} }
